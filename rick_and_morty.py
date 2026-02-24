@@ -71,8 +71,8 @@ def generate_conversation(topic):
     prompt = f"""
 Write a short, comedic conversation between Rick and Morty from 'Rick and Morty' where Rick teaches Morty about {topic}. 
 The output MUST be formatted strictly as a JSON array of objects, where each object has a 'speaker' field (either 'Rick' or 'Morty') and a 'text' field containing their dialogue.
-Make it very funny, in character, with Rick burping and being condescending, and Morty stuttering and being anxious. Provide ONLY the JSON array, no other text.
-Keep it under 8 lines total so it generates somewhat quickly.
+Make it very funny, in character, with Rick being condescending, and Morty being anxious. Provide ONLY the JSON array, no other text.
+Keep it around 15 lines total so it generates.
 """
     print("Generating conversation using Gemini...")
     response = client.models.generate_content(
