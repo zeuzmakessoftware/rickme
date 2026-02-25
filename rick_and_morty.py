@@ -57,51 +57,104 @@ async def generate_speech_fakeyou(session, text, model_token, output_file, index
                 
         await asyncio.sleep(3)
 
-def generate_conversation(topic):
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        print("GEMINI_API_KEY environment variable is missing.")
-        api_key = input("Please enter your Gemini API Key: ").strip()
-        if not api_key:
-            print("API Key is required.")
-            sys.exit(1)
-        os.environ["GEMINI_API_KEY"] = api_key
-    
-    client = genai.Client(api_key=api_key)
+def generate_conversation(topic, model_name="gemini-2.5-flash"):
     prompt = f"""
 Write a short, comedic conversation between Rick and Morty from 'Rick and Morty' where Rick teaches Morty about {topic}. 
 The output MUST be formatted strictly as a JSON array of objects, where each object has a 'speaker' field (either 'Rick' or 'Morty') and a 'text' field containing their dialogue.
 Make it very funny, in character, with Rick being condescending, and Morty being anxious. Provide ONLY the JSON array, no other text.
 Keep it around 15 lines total so it generates.
 """
-    print("Generating conversation using Gemini...")
-    response = client.models.generate_content(
-        model='gemini-2.5-flash',
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-        )
-    )
+    print(f"Generating conversation using {model_name}...")
     
-    text = response.text.strip()
+    if "/" not in model_name:
+        api_key = os.environ.get("GEMINI_API_KEY")
+        if not api_key:
+            print("GEMINI_API_KEY environment variable is missing.")
+            api_key = input("Please enter your Gemini API Key: ").strip()
+            if not api_key:
+                print("API Key is required.")
+                sys.exit(1)
+            os.environ["GEMINI_API_KEY"] = api_key
+        
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+            )
+        )
+        text = response.text.strip()
+    else:
+        # Use OpenRouter for models with a "/"
+        api_key = os.environ.get("OPENROUTER_API_KEY")
+        if not api_key:
+            print("OPENROUTER_API_KEY environment variable is missing.")
+            api_key = input("Please enter your OpenRouter API Key: ").strip()
+            if not api_key:
+                print("API Key is required.")
+                sys.exit(1)
+            os.environ["OPENROUTER_API_KEY"] = api_key
+            
+        import urllib.request
+        import urllib.error
+        
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/rickandmorty",
+            "X-Title": "Rick and Morty Generator"
+        }
+        data = {
+            "model": model_name,
+            "messages": [
+                {"role": "user", "content": prompt}
+            ]
+        }
+        
+        req = urllib.request.Request(url, headers=headers, data=json.dumps(data).encode("utf-8"))
+        try:
+            with urllib.request.urlopen(req) as response:
+                result = json.loads(response.read().decode("utf-8"))
+                text = result["choices"][0]["message"]["content"].strip()
+        except urllib.error.URLError as e:
+            print(f"OpenRouter API Error: {e}")
+            if hasattr(e, 'read'):
+                print(e.read().decode("utf-8"))
+            sys.exit(1)
+
     if text.startswith("```json"):
         text = text[7:]
+    elif text.startswith("```"):
+        text = text[3:]
     if text.endswith("```"):
         text = text[:-3]
         
     return json.loads(text.strip())
 
 async def main():
-    if len(sys.argv) < 2:
-        print("Usage: python rick_and_morty.py <topic>")
+    args = sys.argv[1:]
+    model_name = "gemini-2.5-flash"
+    
+    if "--model" in args:
+        idx = args.index("--model")
+        if idx + 1 < len(args):
+            model_name = args[idx + 1]
+            args.pop(idx)
+            args.pop(idx)
+            
+    if not args:
+        print("Usage: python rick_and_morty.py [--model <model_name>] <topic>")
         print("Example: python rick_and_morty.py \"photosynthesis\"")
+        print("Example: python rick_and_morty.py --model openai/gpt-4o \"black holes\"")
         sys.exit(1)
         
-    topic = " ".join(sys.argv[1:])
+    topic = " ".join(args)
     print(f"Topic: {topic}")
     
     try:
-        convo = generate_conversation(topic)
+        convo = generate_conversation(topic, model_name=model_name)
     except Exception as e:
         print(f"Failed to generate conversation: {e}")
         return
@@ -174,13 +227,16 @@ async def main():
                 print(f"Error reading {file}: {e}")
             
     os.makedirs("outputs", exist_ok=True)
-    output_filename = f"outputs/rick_and_morty_{topic}.mp3"
+    safe_topic = "".join(c if c.isalnum() else "_" for c in topic)[:50].strip("_")
+    if not safe_topic:
+        safe_topic = "topic"
+    output_filename = f"outputs/rick_and_morty_{safe_topic}.mp3"
     combined.export(output_filename, format="mp3")
     print(f"Finished! Audio saved to {output_filename}")
     
     print("\nGenerating video with subtitles using ffmpeg...")
     import subprocess
-    video_filename = f"outputs/rick_and_morty_{topic}.mp4"
+    video_filename = f"outputs/rick_and_morty_{safe_topic}.mp4"
     
     if filters and combined.duration_seconds > 0:
         total_duration_sec = combined.duration_seconds
@@ -198,6 +254,17 @@ async def main():
         ]
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(f"Finished! Video saved to {video_filename}")
+        
+        # Open the video automatically
+        try:
+            if sys.platform == "darwin":
+                subprocess.run(["open", video_filename])
+            elif sys.platform == "win32":
+                os.startfile(video_filename)
+            else:
+                subprocess.run(["xdg-open", video_filename])
+        except Exception as e:
+            print(f"Could not open video automatically: {e}")
     else:
         print("No valid audio segments found, skipping video generation.")
     
